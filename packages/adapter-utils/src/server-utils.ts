@@ -1629,6 +1629,54 @@ export async function ensurePaperclipSkillSymlink(
   return "repaired";
 }
 
+type PaperclipSkillInstallResult =
+  | { kind: "symlink"; action: "created" | "repaired" | "skipped" }
+  | ({ kind: "materialized"; action: "created" | "updated" | "skipped" } & MaterializedPaperclipSkillCopyResult);
+
+function isSymlinkPermissionError(error: unknown): boolean {
+  const code = error && typeof error === "object" ? (error as { code?: unknown }).code : null;
+  return code === "EPERM" || code === "EACCES";
+}
+
+async function isMaterializedPaperclipSkill(target: string): Promise<boolean> {
+  return fs.stat(path.join(target, MATERIALIZED_SKILL_SENTINEL)).then(() => true).catch(() => false);
+}
+
+export async function ensurePaperclipSkillInstalled(
+  source: string,
+  target: string,
+  linkSkill: (source: string, target: string) => Promise<void> = (linkSource, linkTarget) =>
+    fs.symlink(linkSource, linkTarget),
+): Promise<PaperclipSkillInstallResult> {
+  const existing = await fs.lstat(target).catch(() => null);
+  if (existing && !existing.isSymbolicLink()) {
+    if (!(await isMaterializedPaperclipSkill(target))) {
+      return { kind: "symlink", action: "skipped" };
+    }
+    const result = await materializePaperclipSkillCopy(source, target);
+    return {
+      kind: "materialized",
+      action: result.copiedFiles > 0 || result.skippedSymlinks.length > 0 ? "updated" : "skipped",
+      ...result,
+    };
+  }
+
+  try {
+    return {
+      kind: "symlink",
+      action: await ensurePaperclipSkillSymlink(source, target, linkSkill),
+    };
+  } catch (error) {
+    if (!isSymlinkPermissionError(error)) throw error;
+    const result = await materializePaperclipSkillCopy(source, target);
+    return {
+      kind: "materialized",
+      action: result.copiedFiles > 0 || result.skippedSymlinks.length > 0 ? "created" : "skipped",
+      ...result,
+    };
+  }
+}
+
 async function hashSkillDirectory(root: string): Promise<string> {
   const hash = createHash("sha256");
 

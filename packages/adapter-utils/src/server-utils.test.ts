@@ -8,6 +8,7 @@ import {
   appendWithByteCap,
   buildInvocationEnvForLogs,
   DEFAULT_PAPERCLIP_AGENT_PROMPT_TEMPLATE,
+  ensurePaperclipSkillInstalled,
   materializePaperclipSkillCopy,
   refreshPaperclipWorkspaceEnvForExecution,
   renderPaperclipWakePrompt,
@@ -141,6 +142,30 @@ describe("sanitizeSshRemoteEnv", () => {
         },
       ),
     ).toEqual({ PATH: "/explicit/remote/bin" });
+  });
+});
+
+describe("ensurePaperclipSkillInstalled", () => {
+  it("materializes a skill directory when symlink creation is not permitted", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-skill-install-"));
+    try {
+      const source = path.join(root, "source");
+      const target = path.join(root, "target");
+      await fs.mkdir(source, { recursive: true });
+      await fs.writeFile(path.join(source, "SKILL.md"), "# skill\n", "utf8");
+
+      const symlinkError = Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+      const result = await ensurePaperclipSkillInstalled(source, target, async () => {
+        throw symlinkError;
+      });
+
+      expect(result.kind).toBe("materialized");
+      expect(result.action).toBe("created");
+      expect(await fs.readFile(path.join(target, "SKILL.md"), "utf8")).toBe("# skill\n");
+      expect((await fs.lstat(target)).isSymbolicLink()).toBe(false);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 });
 
